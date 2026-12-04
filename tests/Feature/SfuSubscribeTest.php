@@ -178,6 +178,34 @@ class SfuSubscribeTest extends ApiTestCase
         $this->assertSame('recv-live', $this->memberOf($listener)->sfu_receiver_session_id);
     }
 
+    public function test_a_live_session_cloudflare_no_longer_has_asks_the_browser_for_a_new_one_without_an_error(): void
+    {
+        [$roomId, , $listener] = $this->roomWithSpeakers(1);
+        $this->fakeCloudflare([Http::response(['errorCode' => 'session_error', 'errorDescription' => 'Session appears to be disconnected.'], 410)]);
+        $this->memberOf($listener)->forceFill(['sfu_receiver_session_id' => 'recv-live'])->save();
+        Log::spy();
+
+        $this->subscribe($listener, $roomId, ['session_id' => 'recv-live'])
+            ->assertStatus(409)
+            ->assertJsonPath('error', 'sfu_session_gone');
+
+        Log::shouldHaveReceived('info')->withArgs(fn ($message) => str_contains((string) $message, 'session is gone'))->once();
+        Log::shouldNotHaveReceived('warning');
+        Log::shouldNotHaveReceived('error');
+    }
+
+    public function test_a_session_still_connecting_is_asked_again_later(): void
+    {
+        [$roomId, , $listener] = $this->roomWithSpeakers(1);
+        $this->fakeCloudflare([Http::response(['errorCode' => 'session_error', 'errorDescription' => 'Session is not ready yet.'], 425)]);
+        $this->memberOf($listener)->forceFill(['sfu_receiver_session_id' => 'recv-live'])->save();
+
+        $this->subscribe($listener, $roomId, ['session_id' => 'recv-live'])
+            ->assertOk()
+            ->assertJsonPath('session_id', 'recv-live')
+            ->assertJsonCount(1, 'unavailable');
+    }
+
     public function test_a_timed_out_spare_is_not_replaced_by_another_session_in_the_same_request(): void
     {
         [$roomId, , $listener] = $this->roomWithSpeakers(1);

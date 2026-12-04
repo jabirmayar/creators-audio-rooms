@@ -68,14 +68,28 @@ class Room extends Model
         return $this->isLive() && $this->ends_at !== null && $this->ends_at->lte(now());
     }
 
-    /** A host may add the time limit once more (lifecycle.allow_extension). */
+    /**
+     * A host may add the time limit again, up to lifecycle.max_extensions times
+     * (lifecycle.allow_extension switches it off altogether).
+     */
     public function canBeExtended(): bool
     {
         return $this->isLive()
             && $this->ends_at !== null
-            && $this->extended_at === null
             && (int) $this->time_limit_minutes > 0
-            && (bool) config('creators-audio-rooms.lifecycle.allow_extension', true);
+            && (bool) config('creators-audio-rooms.lifecycle.allow_extension', true)
+            && $this->extensionsUsed() < max(0, (int) config('creators-audio-rooms.lifecycle.max_extensions', 1));
+    }
+
+    /** How many times the time limit was added again: each extension moves the end by one whole limit. */
+    public function extensionsUsed(): int
+    {
+        $limit = (int) $this->time_limit_minutes;
+        if ($limit <= 0 || $this->started_at === null || $this->ends_at === null) {
+            return 0;
+        }
+
+        return max(0, (int) round($this->started_at->diffInMinutes($this->ends_at, true) / $limit) - 1);
     }
 
     /** @return HasMany<Member, $this> */

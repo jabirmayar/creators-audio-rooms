@@ -60,6 +60,18 @@
     /** SFU links: pause before each rebuild, doubling while links keep dropping, up to the cap. */
     const SFU_REBUILD_BASE_MS = 250;
     const SFU_REBUILD_MAX_MS = 8000;
+    // How long before a room's time limit its hosts are warned and shown the Extend button.
+    const DEADLINE_WARNING_MS = 5 * 60000;
+    // Why a page rejoins by itself, by the answer that set it off (sent with the join; see joinBody).
+    const REJOIN_REASONS = { not_a_member: 'timeout', session_expired: 'expired' };
+    // A receiving connection keeps a line for every speaker it ever carried; past this many ended ones it starts clean.
+    const SFU_RECEIVER_MAX_RETIRED = 16;
+    // …and after this many check-ins in a row that could not add a speaker to such a connection, it starts clean as well.
+    const SFU_ADD_MISSES_BEFORE_REBUILD = 3;
+    // Candidates go to Cloudflare inside the description: the longest wait for them, and the pause for stragglers
+    // once the kind that takes longest has arrived.
+    const ICE_GATHERING_MAX_MS = 4000;
+    const ICE_SETTLE_MS = 250;
 
     /** Stable soft colour for people without a photo (six hues). */
     function hue(key) {
@@ -312,16 +324,31 @@
             }
             const left = Date.parse(room.ends_at) - Date.now();
             const can = this.state.can || {};
-            if (can.moderate && left <= 5 * 60000 && left > 60000 && !this.deadlineWarned.host) {
+            // For the last minutes the Extend button also sits beside the time left (see closingSoon), where no
+            // later message can cover it.
+            const closing = this.closingSoon();
+            if (closing !== this.deadlineClosing) {
+                this.deadlineClosing = closing;
+                this.render();
+            }
+            if (can.moderate && left <= DEADLINE_WARNING_MS && left > 60000 && !this.deadlineWarned.host) {
                 this.deadlineWarned.host = true;
-                this.notice = { kind: 'warn', text: this.tr('time_limit_soon_host', { minutes: Math.max(1, Math.ceil(left / 60000)) }), action: can.extend ? 'extend' : null, sticky: true };
+                this.notice = { kind: 'warn', text: this.tr(can.extend ? 'time_limit_soon_host' : 'time_limit_soon_host_final', { minutes: Math.max(1, Math.ceil(left / 60000)) }), action: can.extend ? 'extend' : null, sticky: true };
                 this.render();
             }
             if (left <= 60000 && left > 0 && !this.deadlineWarned.minute) {
                 this.deadlineWarned.minute = true;
-                this.notice = { kind: 'warn', text: this.tr('time_limit_soon'), sticky: true };
+                this.notice = { kind: 'warn', text: this.tr('time_limit_soon'), action: can.extend ? 'extend' : null, sticky: true };
                 this.render();
             }
+        }
+
+        /** The room is in its last minutes before the time limit. */
+        closingSoon() {
+            const room = this.state && this.state.room;
+            if (!room || room.status !== 'live' || !room.ends_at) return false;
+            const left = Date.parse(room.ends_at) - Date.now();
+            return left > 0 && left <= DEADLINE_WARNING_MS;
         }
 
         applyBranding() {
@@ -391,7 +418,7 @@
             const host = me && ['host', 'co_host'].includes(me.role);
             if (room.status !== 'live' && !host) return false;
 
-            this.join(Boolean(saved.monitor));
+            this.join(Boolean(saved.monitor), 'reload');
             return true;
         }
 
@@ -418,7 +445,7 @@
                 listen.postMessage({ type: 'ping' });
             });
             if (!confirmed) return false;
-            this.join(Boolean(confirmed.monitor));
+            this.join(Boolean(confirmed.monitor), 'continue');
             return true;
         }
 
@@ -432,7 +459,7 @@
             try { window.history.replaceState(null, '', window.location.pathname + (query ? '?' + query : '') + window.location.hash); } catch (e) { /* keep the URL */ }
             const me = this.state && this.state.me;
             if (!me || !['host', 'co_host'].includes(me.role) || this.state.room.status === 'ended' || !window.RTCPeerConnection) return false;
-            this.join(false);
+            this.join(false, 'start');
             return true;
         }
 
@@ -446,7 +473,8 @@
             }, document.hidden ? 15000 : 6000);
         }
 
-        async join(asMonitor) {
+        /** reason: what brought this page in (see joinBody). */
+        async join(asMonitor, reason) {
             if (this.status === 'joining') return;
             this.status = 'joining';
             this.notice = null;
@@ -455,7 +483,7 @@
 
             try {
                 this.asMonitor = Boolean(asMonitor);
-                const data = await this.api.request('POST', '/join', this.joinBody());
+                const data = await this.api.request('POST', '/join', this.joinBody(reason || 'click'));
                 this.onJoined(data);
             } catch (e) {
                 this.status = 'idle';
@@ -463,9 +491,18 @@
             }
         }
 
-        /** Re-joins (after a lapsed session) use the same way the person first joined. */
-        joinBody() {
-            return this.asMonitor ? { as: 'monitor' } : {};
+        /**
+         * Re-joins (after a lapsed session) use the same way the person first joined. Every join also says what
+         * brought the page in, so the host app's logs can tell a first join from a reload or a page the server
+         * had given up on: click, start (the host just started the room), reload, continue (carried over from
+         * another tab), take_back (the tab that replaced this one closed), timeout (the server no longer counted
+         * this page as present) or expired (the room session lapsed). hidden: the page was in the background.
+         */
+        joinBody(reason) {
+            const body = this.asMonitor ? { as: 'monitor' } : {};
+            body.reason = reason || 'click';
+            body.hidden = Boolean(document.hidden);
+            return body;
         }
 
         onJoined(data) {
@@ -499,12 +536,41 @@
             this.setMediaSession();
             this.scheduleSync(0);
             this.announce(this.tr('state_connected'));
+            this.keepAwake();
+            this.prepareMic();
+        }
+
+        /**
+         * Keep the screen on while in the room: a phone that goes to sleep stops checking in and is dropped.
+         * The browser lets go of it whenever the page is hidden, so it is asked for again on coming back.
+         */
+        async keepAwake() {
+            if (this.config.keep_screen_awake === false || !this.joined || document.hidden || this.wakeLock || this.wakeLockAsking) return;
+            if (!navigator.wakeLock || !navigator.wakeLock.request) return;
+            this.wakeLockAsking = true;
+            try {
+                const lock = await navigator.wakeLock.request('screen');
+                if (!this.joined) { lock.release().catch(() => {}); return; }
+                this.wakeLock = lock;
+                lock.addEventListener('release', () => { if (this.wakeLock === lock) this.wakeLock = null; });
+            } catch (e) {
+                // Battery saver or a browser rule: the room works the same, the screen just follows the device's setting.
+            } finally {
+                this.wakeLockAsking = false;
+            }
+        }
+
+        letSleep() {
+            const lock = this.wakeLock;
+            this.wakeLock = null;
+            if (lock) lock.release().catch(() => {});
         }
 
         async leave(silent) {
             const wasJoined = this.joined;
             this.forgetInRoom();
             this.stopSync();
+            this.letSleep();
             this.joined = false;
             this.status = 'idle';
             this.closeAllPeers();
@@ -648,7 +714,7 @@
             if (e.code === 'session_expired' || e.code === 'not_a_member') {
                 // Rejoin quietly: same member row, same role, and the same connection when the server lets us keep it.
                 this.noteRejoin(e.code, 'check-in');
-                try { this.onJoined(await this.api.request('POST', '/join', this.joinBody())); } catch (err) { this.handleError(err); }
+                try { this.onJoined(await this.api.request('POST', '/join', this.joinBody(REJOIN_REASONS[e.code]))); } catch (err) { this.handleError(err); }
                 return;
             }
             if (e.code === 'too_many_requests') {
@@ -670,6 +736,7 @@
         disconnect(status) {
             this.forgetInRoom();
             this.stopSync();
+            this.letSleep();
             this.joined = false;
             this.closeAllPeers();
             this.stopMic();
@@ -691,7 +758,7 @@
             if ((code === 'session_expired' || code === 'not_a_member') && this.joined) {
                 // The room session lapsed during an action: reconnect quietly.
                 this.noteRejoin(code, 'action');
-                this.api.request('POST', '/join', this.joinBody()).then((data) => this.onJoined(data), (err) => {
+                this.api.request('POST', '/join', this.joinBody(REJOIN_REASONS[code])).then((data) => this.onJoined(data), (err) => {
                     if (err.code !== code) this.handleError(err);
                 });
                 return;
@@ -761,6 +828,7 @@
             }
             if (before.moderator_muted && !me.moderator_muted) this.announce(this.tr('unmute_allowed'), true);
             if (me.self_muted) this.setTrackEnabled(false);
+            if ((!couldSpeak && canSpeak) || (before.moderator_muted && !me.moderator_muted)) this.prepareMic();
             // The invitation card itself is visible; screen readers get it announced.
             if (!before.invited && me.invited) this.announce(this.tr(me.invited_role === 'co_host' ? 'co_host_invitation_title' : 'invitation_title'));
         }
@@ -845,20 +913,60 @@
             }
         }
 
-        async ensureMic() {
+        /**
+         * Through the SFU a microphone needs its own connection before anyone hears it, which the first unmute
+         * would otherwise wait for (and listeners would miss the first words). Someone who may speak, and has
+         * already allowed the microphone on this site, gets it opened and connected now, switched off. Without
+         * that permission nothing happens here: the browser asks on the first unmute, as before.
+         */
+        async prepareMic() {
+            const me = this.state && this.state.me;
+            if (this.config.prepare_microphone === false || this.transportMode !== 'sfu') return;
+            if (!this.joined || !me || !ROLE_SPEAKS[me.role] || me.moderator_muted || this.localStream || this.micStarting) return;
+            let allowed = false;
+            try {
+                allowed = Boolean(navigator.permissions) && (await navigator.permissions.query({ name: 'microphone' })).state === 'granted';
+            } catch (e) { /* this browser does not say: wait for the first unmute */ }
+            const now = this.state && this.state.me;
+            if (!allowed || !this.joined || !now || !ROLE_SPEAKS[now.role] || now.moderator_muted || this.localStream || this.micStarting) return;
+            await this.ensureMic(true);
+        }
+
+        /** quiet: opened ahead of the first unmute (prepareMic), so a failure is not reported and nothing shows as starting. */
+        async ensureMic(quiet) {
             if (this.localStream && this.localStream.getAudioTracks().some((t) => t.readyState === 'live')) return true;
+            if (this.micOpening) {
+                // Already being opened ahead of time: wait for that; if it failed, an unmute tries again and says why.
+                const ok = await this.micOpening;
+                if (ok || quiet) return ok;
+            }
             if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                if (quiet) return false;
                 this.notice = { kind: 'error', text: this.tr('mic_insecure') };
                 this.render();
                 return false;
             }
-            this.micStarting = true;
-            this.render();
+            this.micOpening = this.openMic(quiet).finally(() => { this.micOpening = null; });
+            return this.micOpening;
+        }
+
+        async openMic(quiet) {
+            if (!quiet) {
+                this.micStarting = true;
+                this.render();
+            }
             try {
                 this.localStream = await navigator.mediaDevices.getUserMedia({
                     audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
                     video: false,
                 });
+                const me = this.state && this.state.me;
+                if (!this.joined || !me || !ROLE_SPEAKS[me.role]) {
+                    // Left or stopped being a speaker while the microphone was opening: let go of it.
+                    this.localStream.getTracks().forEach((t) => t.stop());
+                    this.localStream = null;
+                    return false;
+                }
                 const track = this.localStream.getAudioTracks()[0];
                 track.enabled = false;
                 track.addEventListener('ended', () => {
@@ -872,12 +980,15 @@
                 this.meterStream('__me', this.localStream);
                 return true;
             } catch (e) {
+                if (quiet) return false;
                 const map = { NotAllowedError: 'mic_denied', SecurityError: 'mic_denied', NotFoundError: 'mic_missing', OverconstrainedError: 'mic_missing', NotReadableError: 'mic_busy', AbortError: 'mic_busy' };
                 this.notice = { kind: 'error', text: this.tr(map[e && e.name] || 'mic_failed') };
                 return false;
             } finally {
-                this.micStarting = false;
-                this.render();
+                if (!quiet) {
+                    this.micStarting = false;
+                    this.render();
+                }
             }
         }
 
@@ -972,13 +1083,39 @@
             return [].concat(this.state.hosts || [], this.state.speakers || [], this.state.listeners || [], this.state.monitors || []);
         }
 
+        /**
+         * Cloudflare takes the candidates inside the description, so they are gathered first. Gathering can
+         * take most of a minute to report "complete" on a device with several network adapters, long after
+         * every usable candidate is in. The description is ready once it carries the hardest kind to get (a
+         * relay candidate when a relay is configured, otherwise a public one), plus a moment for stragglers.
+         */
         waitForIceGathering(pc) {
             if (pc.iceGatheringState === 'complete') return Promise.resolve();
+            const urls = [];
+            (this.iceServers || []).forEach((server) => [].concat(server.urls || server.url || []).forEach((url) => urls.push(String(url))));
+            const want = urls.some((url) => /^turns?:/i.test(url)) ? 'relay' : (urls.some((url) => /^stuns?:/i.test(url)) ? 'srflx' : 'host');
+            const has = (text) => new RegExp(' typ ' + want + '( |$)', 'm').test(text || '');
             return new Promise((resolve) => {
-                const done = () => { clearTimeout(timer); pc.removeEventListener('icegatheringstatechange', check); resolve(); };
-                const check = () => { if (pc.iceGatheringState === 'complete') done(); };
-                const timer = setTimeout(done, 4000);
+                let settle = null;
+                const done = () => {
+                    clearTimeout(timer);
+                    clearTimeout(settle);
+                    pc.removeEventListener('icegatheringstatechange', check);
+                    pc.removeEventListener('icecandidate', check);
+                    resolve();
+                };
+                const check = (event) => {
+                    if (pc.iceGatheringState === 'complete') { done(); return; }
+                    if (settle) return;
+                    const candidate = event && event.candidate;
+                    if ((candidate && (candidate.type === want || has(candidate.candidate))) || has(pc.localDescription && pc.localDescription.sdp)) {
+                        settle = setTimeout(done, ICE_SETTLE_MS);
+                    }
+                };
+                const timer = setTimeout(done, ICE_GATHERING_MAX_MS);
                 pc.addEventListener('icegatheringstatechange', check);
+                pc.addEventListener('icecandidate', check);
+                check();
             });
         }
 
@@ -1062,9 +1199,13 @@
                 } catch (e) {
                     if (this.sfuPublisher === publisher) this.sfuPublisher = null;
                     try { pc.close(); } catch (ignore) { /* already closed */ }
-                    if (this.joined) this.api.request('POST', '/sfu/unpublish', {}).catch(() => {});
+                    // Turned away for asking too often: nothing was published, and another request would only add to the count.
+                    const refused = e instanceof ApiError && e.status === 429;
+                    if (this.joined && !refused) this.api.request('POST', '/sfu/unpublish', {}).catch(() => {});
                     this.sfuPublisherRetryAt = Date.now() + this.sfuPublisherRetryDelay;
                     this.sfuPublisherRetryDelay = Math.min(30000, this.sfuPublisherRetryDelay * 2);
+                    // Left meanwhile, asked too often, or Cloudflare dropped the session: nothing to tell; the next check-in publishes again.
+                    if (!this.joined || refused || (e instanceof ApiError && e.code === 'sfu_session_gone')) return;
                     this.notice = { kind: 'error', text: (e && e.message) || this.tr('error_generic') };
                     this.render();
                 }
@@ -1095,12 +1236,34 @@
                 this.sfuReceiver = null;
             }
             this.sfuReceiverSignature = '';
-            this.sfuAudios.forEach((peer, key) => {
-                if (peer.audio) { peer.audio.srcObject = null; peer.audio.remove(); }
-                if (peer.analyser) peer.analyser.source.disconnect();
-                this.speaking.delete(key);
+            Array.from(this.sfuAudios.keys()).forEach((key) => this.dropSfuAudio(key));
+        }
+
+        /**
+         * Take speakers the room no longer lists (or lists with a newer microphone session) out of the receiving
+         * connection: their sound and their place in it go, the connection and everyone else's sound stay.
+         */
+        dropSfuSpeakers(receiver, publishers) {
+            Array.from(receiver.publishers.entries()).forEach(([key, sessionId]) => {
+                const member = publishers.find((item) => item.key === key);
+                if (member && member.sfu_publisher === sessionId) return;
+                receiver.publishers.delete(key);
+                Array.from(receiver.byMid.entries()).forEach(([mid, owner]) => {
+                    if (owner !== key) return;
+                    receiver.byMid.delete(mid);
+                    receiver.retired = (receiver.retired || 0) + 1;
+                });
+                this.dropSfuAudio(key);
             });
-            this.sfuAudios.clear();
+        }
+
+        dropSfuAudio(key) {
+            const peer = this.sfuAudios.get(key);
+            if (!peer) return;
+            if (peer.audio) { peer.audio.srcObject = null; peer.audio.remove(); }
+            if (peer.analyser) peer.analyser.source.disconnect();
+            this.speaking.delete(key);
+            this.sfuAudios.delete(key);
         }
 
         async reconcileSfu() {
@@ -1125,28 +1288,23 @@
             const publishers = this.members().filter((member) => member.key !== me.key && member.sfu_publisher && ROLE_SPEAKS[member.role]);
             const signature = publishers.map((member) => member.key + ':' + member.conn + ':' + member.sfu_publisher).sort().join('|');
             if (this.sfuReceiverStarting) { this.sfuReceiverWanted = signature; return; }
-            if (this.sfuReceiver && this.sfuReceiverSignature === signature && !['failed', 'closed'].includes(this.sfuReceiver.pc.connectionState)) return;
-            const receiverPublishers = this.sfuReceiver && this.sfuReceiver.publishers instanceof Map ? this.sfuReceiver.publishers : new Map();
-            const receiverCanBeExtended = this.sfuReceiver && !['failed', 'closed'].includes(this.sfuReceiver.pc.connectionState)
-                && Array.from(receiverPublishers.entries()).every(([key, sessionId]) => {
-                    const member = publishers.find((item) => item.key === key);
-                    return member && member.sfu_publisher === sessionId;
-                });
-            if (this.sfuReceiverSignature !== signature && !receiverCanBeExtended) this.closeSfuReceiver();
+            if (this.sfuReceiver && ['failed', 'closed'].includes(this.sfuReceiver.pc.connectionState)) this.closeSfuReceiver();
+            if (this.sfuReceiver && this.sfuReceiverSignature === signature) return;
+            // A speaker who left, stopped speaking or published again is taken out by itself: everyone else
+            // keeps playing on the same connection, and a new or returning speaker is added to it below.
+            if (this.sfuReceiver) this.dropSfuSpeakers(this.sfuReceiver, publishers);
+            // With nobody left to hear the connection is closed; so is one that has collected many ended
+            // speakers, which starts clean.
+            if (this.sfuReceiver && (!publishers.length || this.sfuReceiver.retired > SFU_RECEIVER_MAX_RETIRED)) this.closeSfuReceiver();
             if (!publishers.length) return;
 
             this.sfuReceiverWanted = signature;
             this.sfuReceiverStarting = (async () => {
                 let pc = null;
+                const current = this.sfuReceiver;
+                const canAdd = Boolean(current);
                 try {
-                    const current = this.sfuReceiver;
-                    const currentPublishers = current && current.publishers instanceof Map ? current.publishers : new Map();
-                    const canAdd = current && !['failed', 'closed'].includes(current.pc.connectionState)
-                        && Array.from(currentPublishers.entries()).every(([key, sessionId]) => {
-                            const member = publishers.find((item) => item.key === key);
-                            return member && member.sfu_publisher === sessionId;
-                        });
-                    const additions = canAdd ? publishers.filter((member) => currentPublishers.get(member.key) !== member.sfu_publisher) : publishers;
+                    const additions = canAdd ? publishers.filter((member) => current.publishers.get(member.key) !== member.sfu_publisher) : publishers;
                     if (canAdd && !additions.length) {
                         this.sfuReceiverSignature = signature;
                         return;
@@ -1155,6 +1313,17 @@
                         publishers: additions.map((member) => member.key),
                         ...(canAdd ? { session_id: current.sessionId } : (this.sfuSpareSession ? { session_id: this.sfuSpareSession, spare: true } : {})),
                     });
+                    if (canAdd) {
+                        // Safety net: a connection that has had speakers taken out and then keeps failing to take a
+                        // new one in is replaced by a fresh one, which is what every change used to do.
+                        const missed = !subscribe.subscriptions || !subscribe.subscriptions.length || Boolean(subscribe.unavailable && subscribe.unavailable.length);
+                        current.misses = missed ? (current.misses || 0) + 1 : 0;
+                        if (current.retired > 0 && current.misses >= SFU_ADD_MISSES_BEFORE_REBUILD && this.sfuReceiver === current) {
+                            this.closeSfuReceiver();
+                            setTimeout(() => this.reconcileSfu(), 0);
+                            return;
+                        }
+                    }
                     if (!subscribe.session_description || !subscribe.subscriptions || !subscribe.subscriptions.length) {
                         // No speaker could be reached yet: keep the empty session for the next attempt.
                         if (!canAdd) this.sfuSpareSession = subscribe.session_id || null;
@@ -1162,7 +1331,7 @@
                     }
                     if (!canAdd) this.sfuSpareSession = null;
                     pc = canAdd ? current.pc : new RTCPeerConnection({ iceServers: this.iceServers, bundlePolicy: 'max-bundle' });
-                    const receiver = canAdd ? current : { pc, sessionId: subscribe.session_id, byMid: new Map(), publishers: new Map() };
+                    const receiver = canAdd ? current : { pc, sessionId: subscribe.session_id, byMid: new Map(), publishers: new Map(), retired: 0 };
                     subscribe.subscriptions.forEach((item) => receiver.byMid.set(String(item.mid), item.key));
                     subscribe.subscriptions.forEach((item) => {
                         const member = additions.find((publisher) => publisher.key === item.key);
@@ -1197,6 +1366,12 @@
                         });
                     }
                     await pc.setRemoteDescription(subscribe.session_description);
+                    // A speaker added on a line the connection already had raises no "track" event: play it from the line.
+                    subscribe.subscriptions.forEach((item) => {
+                        if (this.sfuAudios.has(item.key)) return;
+                        const line = pc.getTransceivers().find((transceiver) => String(transceiver.mid) === String(item.mid));
+                        if (line && line.receiver && line.receiver.track) this.onSfuRemoteTrack(item.key, { receiver: line.receiver, track: line.receiver.track, streams: [] });
+                    });
                     const answer = await pc.createAnswer();
                     await pc.setLocalDescription(answer);
                     await this.waitForIceGathering(pc);
@@ -1210,8 +1385,23 @@
                     this.render();
                 } catch (e) {
                     this.sfuSpareSession = null;
-                    if (this.sfuReceiver && this.sfuReceiver.pc === pc) this.closeSfuReceiver();
-                    else if (pc) try { pc.close(); } catch (ignore) { /* already closed */ }
+                    // Cloudflare no longer has this receiving session (the link behind it dropped): start a new one.
+                    const gone = e instanceof ApiError && e.code === 'sfu_session_gone';
+                    // Adding a speaker to the running connection went wrong part-way: that connection is replaced too.
+                    const addBroke = canAdd && pc !== null;
+                    if (this.sfuReceiver && (this.sfuReceiver.pc === pc || (gone && canAdd && this.sfuReceiver === current))) this.closeSfuReceiver();
+                    else if (pc && !canAdd) try { pc.close(); } catch (ignore) { /* already closed */ }
+                    if (!this.joined) return;
+                    if (gone || addBroke) {
+                        // Quietly: the fresh connection reports its own failure if it has one.
+                        setTimeout(() => this.reconcileSfu(), this.sfuRebuildDelay());
+                        return;
+                    }
+                    // Asked too often for a moment: nothing is wrong with the audio already playing; ask again shortly.
+                    if (e instanceof ApiError && e.code === 'too_many_requests') {
+                        setTimeout(() => this.reconcileSfu(), 5000);
+                        return;
+                    }
                     this.notice = { kind: 'error', text: (e && e.message) || this.tr('error_generic') };
                     this.render();
                 }
@@ -1887,7 +2077,7 @@
                     if (answered || this.status !== 'replaced') return;
                     this.stopTakeBack();
                     this.notice = null;
-                    this.join(Boolean(this.asMonitor));
+                    this.join(Boolean(this.asMonitor), 'take_back');
                 }, 1200);
             }, 2500);
         }
@@ -2097,6 +2287,7 @@
                     this.peers.forEach((peer) => { if (peer.audio && peer.audio.paused) this.play(peer.audio); });
                     this.sfuAudios.forEach((peer) => { if (peer.audio && peer.audio.paused) this.play(peer.audio); });
                     this.scheduleSync(0);
+                    this.keepAwake();
                 }
             });
             window.addEventListener('online', () => {
@@ -2370,7 +2561,12 @@
             if (s.host) meta.push('<span class="car-meta-host">' + avatarHtml(s.host, 'xs') + esc(this.tr('hosted_by', { name: s.host.name })) + '</span>');
             if (room.status === 'live') {
                 meta.push('<span class="car-meta-item">' + ICONS.clock + '<span data-live-for="' + esc(room.started_at || '') + '">' + esc(liveFor(room.started_at, this.t)) + '</span></span>');
-                if (room.ends_at) meta.push('<span class="car-meta-item car-meta-item--deadline"><span data-ends-at="' + esc(room.ends_at) + '">' + esc(endsIn(room.ends_at, this.t)) + '</span></span>');
+                if (room.ends_at) {
+                    const extend = this.joined && s.can && s.can.extend && this.closingSoon()
+                        ? '<button type="button" class="car-btn car-btn--small car-btn--primary car-extend" data-action="extend">' + esc(this.tr('extend', { minutes: room.time_limit_minutes || '' })) + '</button>'
+                        : '';
+                    meta.push('<span class="car-meta-item car-meta-item--deadline' + (this.closingSoon() ? ' is-closing' : '') + '"><span data-ends-at="' + esc(room.ends_at) + '">' + esc(endsIn(room.ends_at, this.t)) + '</span>' + extend + '</span>');
+                }
                 meta.push('<span class="car-meta-item">' + ICONS.users + esc(this.tr('people_count', { count: s.counts.people })) + '</span>');
             }
             if (room.audience_label) meta.push('<span class="car-meta-item">' + ICONS.lock + esc(this.tr('for_audience', { names: room.audience_label })) + '</span>');

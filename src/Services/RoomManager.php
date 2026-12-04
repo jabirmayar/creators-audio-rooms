@@ -189,7 +189,7 @@ class RoomManager
         return $this->close($room, 'host', $who->key);
     }
 
-    /** A moderator adds the time limit once more, so a session is not cut off mid-sentence. */
+    /** A moderator adds the time limit again (lifecycle.max_extensions times at most), so a session is not cut off mid-sentence. */
     public function extend(ParticipantIdentity $who, Room $room): Room
     {
         $this->access->ensureModerator($who, $room, RoomAction::End);

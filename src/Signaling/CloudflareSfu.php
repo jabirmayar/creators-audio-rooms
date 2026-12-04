@@ -2,6 +2,7 @@
 
 namespace daacreators\CreatorsAudioRooms\Signaling;
 
+use daacreators\CreatorsAudioRooms\Exceptions\SfuSessionGone;
 use daacreators\CreatorsAudioRooms\Exceptions\SfuUnavailable;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -119,8 +120,15 @@ class CloudflareSfu
             if ($response->header('cf-ray')) {
                 $context['cf_ray'] = $response->header('cf-ray');
             }
+            if ($response->status() === 410 || ($response->status() === 404 && $code === 'session_error')) {
+                // The browser's link behind this session closed or dropped, or the session expired; the
+                // browser starts a new session.
+                Log::info('creators-audio-rooms: Cloudflare SFU session is gone', $context);
+                throw new SfuSessionGone;
+            }
             Log::warning('creators-audio-rooms: Cloudflare SFU request failed', $context);
-            if ($response->serverError()) {
+            // 425: the session's link is still connecting. Like a busy moment, the browser asks again.
+            if ($response->serverError() || $response->status() === 425) {
                 throw new SfuUnavailable;
             }
             // Participants see this, so it does not name the vendor.

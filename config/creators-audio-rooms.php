@@ -104,8 +104,9 @@ return [
         // A live room ends by itself this many minutes after it started. 0 = no limit. Everyone in the room
         // sees the time left; hosts get a notice five minutes before the end.
         'max_room_minutes' => (int) env('AUDIO_ROOMS_MAX_ROOM_MINUTES', 0),
-        // Whether a host may extend a room once more by the same number of minutes.
+        // Whether a host may extend a room by the same number of minutes, and how many times.
         'allow_extension' => (bool) env('AUDIO_ROOMS_ALLOW_EXTENSION', true),
+        'max_extensions' => (int) env('AUDIO_ROOMS_MAX_EXTENSIONS', 1),
     ],
 
     /*
@@ -181,7 +182,7 @@ return [
         'cloudflare' => [
             'app_id' => env('AUDIO_ROOMS_CLOUDFLARE_SFU_APP_ID'),
             'app_secret' => env('AUDIO_ROOMS_CLOUDFLARE_SFU_APP_SECRET'),
-            'api_url' => 'https://rtc.live.cloudflare.com/v1',
+            'api_url' => env('AUDIO_ROOMS_CLOUDFLARE_SFU_API_URL', 'https://rtc.live.cloudflare.com/v1'),
             'timeout_seconds' => 10,
         ],
     ],
@@ -205,6 +206,20 @@ return [
     | tab, so the room (and its mini player) keeps playing. Set false to turn off.
     */
     'links_in_new_tab' => env('AUDIO_ROOMS_LINKS_IN_NEW_TAB', true),
+
+    /*
+    | While someone is in a room their screen stays on (where the browser supports
+    | it), so a phone does not go to sleep and drop them. Set false to turn off.
+    */
+    'keep_screen_awake' => env('AUDIO_ROOMS_KEEP_SCREEN_AWAKE', true),
+
+    /*
+    | SFU mode: someone who may speak and has already allowed the microphone on this
+    | site gets it connected (switched off) as soon as they can speak, so their first
+    | unmute is heard at once instead of after the connection is set up. Nobody is
+    | asked for permission early. Set false to connect it on the first unmute only.
+    */
+    'prepare_microphone' => env('AUDIO_ROOMS_PREPARE_MICROPHONE', true),
 
     /*
     | Audio sent by each speaker. A cap keeps uploads small when one speaker

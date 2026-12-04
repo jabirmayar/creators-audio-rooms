@@ -20,6 +20,8 @@
         'branding' => config('creators-audio-rooms.branding'),
         'diagnostics' => (bool) config('creators-audio-rooms.diagnostics', false),
         'links_in_new_tab' => (bool) config('creators-audio-rooms.links_in_new_tab', true),
+        'keep_screen_awake' => (bool) config('creators-audio-rooms.keep_screen_awake', true),
+        'prepare_microphone' => (bool) config('creators-audio-rooms.prepare_microphone', true),
         'login_url' => \Illuminate\Support\Facades\Route::has((string) config('creators-audio-rooms.routes.login_route', 'login'))
             ? route(config('creators-audio-rooms.routes.login_route', 'login'))
             : null,

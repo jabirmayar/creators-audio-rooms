@@ -1,9 +1,26 @@
 # Changelog
 
-## Unreleased
+## 1.16.0 - 2026-12-04
+
+### Added
+
+- Time limit: a room may be extended more than once. `lifecycle.max_extensions` (`AUDIO_ROOMS_MAX_EXTENSIONS`, default 1) sets how many times; `allow_extension` still switches it off. For the room's last five minutes hosts see an Extend button beside the time left, where no later message can cover it, and the one-minute warning carries the button too. When no extension is left the five-minute warning says so.
+- The screen stays on while someone is in a room, where the browser supports it, so a phone does not go to sleep and drop them. `keep_screen_awake` (`AUDIO_ROOMS_KEEP_SCREEN_AWAKE`) turns it off.
+- SFU: someone who may speak and has already allowed the microphone on the site gets it connected, switched off, as soon as they can speak, so the first unmute is heard at once. Nobody is asked for permission early. `prepare_microphone` (`AUDIO_ROOMS_PREPARE_MICROPHONE`) turns it off.
+- `POST /join` takes `reason` (click, start, reload, continue, take_back, timeout, expired) and `hidden`, sent by the room page, so the host app's logs can tell a first join from a reload or a page the server had given up on. The package does not use them itself.
+- `sfu.cloudflare.api_url` can be set with `AUDIO_ROOMS_CLOUDFLARE_SFU_API_URL` (for tests against a stand-in).
+
+### Changed
+
+- SFU: when a speaker leaves, stops speaking or reconnects, listeners keep their receiving connection. Only that speaker is taken out, and a new or returning speaker is added to the same connection. Before, every listener closed the connection and built a new one, so the whole room went silent for a few seconds each time. A connection that has collected more than 16 ended speakers starts clean. As a safety net, one that has had a speaker taken out and then fails three times in a row to take a new one in is replaced by a fresh connection, as is one where adding a speaker breaks part-way.
+- SFU: the wait for network candidates ends as soon as the description carries a relay candidate (a public one when no relay is configured) plus a quarter of a second, instead of always running to the 4-second limit on devices where gathering is slow to report "complete". Every microphone start, listener connection and rebuild is that much faster.
+- When a room ends, people still in it are told `room_ended` straight away. Before, their pages were told `not_a_member` first and tried to rejoin.
 
 ### Fixed
 
+- SFU: a session Cloudflare no longer has (HTTP 410, or 404 `session_error`) is answered with `409 sfu_session_gone` and logged at `info`. The browser starts a new session without showing an error. Before, it was a 500 with a stack trace in the app's error log and a red message on screen.
+- SFU: HTTP 425 from Cloudflare (the session's link is still connecting) is treated like a busy moment and asked again.
+- SFU: a request turned away by the rate limit no longer shows an error to a listener whose audio is playing, and a refused microphone start is not followed by a pointless unpublish request.
 - SFU: when Cloudflare times out or answers with a server error, `POST /sfu/subscribe` no longer fails with a 500. It returns every requested speaker in `unavailable` and the browser tries again on a later check-in. A spare session is not replaced in the same request, which would make the listener wait for a second timeout.
 - SFU: a Cloudflare timeout or server error on other SFU calls (publishing a microphone, for example) is a `503` with error `sfu_unavailable` and is not written to the app's error log, since the SFU client already logs a warning. The browser retries as before.
 - Messages participants can see no longer name the vendor ("The audio connection is busy right now…" in place of "Cloudflare Realtime is temporarily unavailable…").

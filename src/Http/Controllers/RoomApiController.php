@@ -132,7 +132,13 @@ class RoomApiController extends Controller
 
     public function join(Request $request, string $room): JsonResponse
     {
-        $data = $request->validate(['as' => ['nullable', 'in:monitor']]);
+        $data = $request->validate([
+            'as' => ['nullable', 'in:monitor'],
+            // What brought the page in (click, start, reload, continue, take_back, timeout, expired) and whether
+            // it was in the background: for the host app's logs only.
+            'reason' => ['nullable', 'string', 'max:20'],
+            'hidden' => ['nullable', 'boolean'],
+        ]);
         $who = $this->who($request);
         $room = $this->viewable($who, $room);
         // A page rejoining after its room session lapsed, or after a slow spell made the server treat it as

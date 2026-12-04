@@ -140,7 +140,8 @@ return [
         'state_time_limit' => 'This room reached its time limit and has ended.',
         'ends_in' => 'Ends in :time',
         'ends_soon' => 'Ending now',
-        'time_limit_soon_host' => 'This room ends in :minutes min. Wrap up, or extend it once.',
+        'time_limit_soon_host' => 'This room ends in :minutes min. Wrap up, or extend it.',
+        'time_limit_soon_host_final' => 'This room ends in :minutes min and cannot be extended again.',
         'time_limit_soon' => 'This room ends in about a minute.',
         'extend' => 'Extend by :minutes min',
         'extended' => 'The room was extended by :minutes minutes.',
@@ -205,5 +206,6 @@ return [
         'host_present' => 'Only the host can end the room while they are in it.',
         'too_many_requests' => 'Too many requests. Please slow down.',
         'sfu_unavailable' => 'The audio connection is busy right now. Trying again shortly…',
+        'sfu_session_gone' => 'The audio connection dropped. Reconnecting…',
     ],
 ];

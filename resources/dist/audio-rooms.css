@@ -130,6 +130,9 @@
 .car-meta--dots > * + *::before { content: "·"; margin: 0 8px; color: var(--car-border-strong); }
 .car-meta-item { display: inline-flex; align-items: center; gap: 5px; }
 .car-meta-item svg, .car-card-time svg, .car-card-people svg { width: 13px; height: 13px; flex-shrink: 0; opacity: .8; }
+/* The last minutes before the time limit: the time left stands out and hosts get Extend beside it. */
+.car-meta-item--deadline.is-closing { color: var(--car-warning-text); font-weight: 600; }
+.car-meta-item--deadline .car-extend { min-height: 28px; margin-left: 4px; padding: 0 10px; }
 .car-meta-host { display: inline-flex; align-items: center; gap: 6px; color: var(--car-text); font-weight: 600; }
 .car-monitor-note { display: inline-flex; align-items: center; gap: 7px; margin: 10px 0 0; padding: 5px 11px; border-radius: 999px; font-size: .8rem; font-weight: 600; color: var(--car-warning-text); background: var(--car-warning-bg); border: 1px solid var(--car-warning-border); }
 .car-monitor-note svg { width: 14px; height: 14px; flex-shrink: 0; }

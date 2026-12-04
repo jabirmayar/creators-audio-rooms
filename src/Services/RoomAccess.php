@@ -159,11 +159,15 @@ class RoomAccess
     public function ensureMember(ParticipantIdentity $who, Room $room): Member
     {
         $member = $this->member($who, $room);
-        if (! $member || $member->state !== MemberState::Joined) {
-            throw RoomActionDenied::because($member?->state === MemberState::Removed ? 'removed' : 'not_a_member', 409);
+        if ($member?->state === MemberState::Removed) {
+            throw RoomActionDenied::because('removed', 409);
         }
+        // Ending a room marks everyone as gone: say it ended, or their pages would try to rejoin first.
         if ($room->isEnded()) {
             throw RoomActionDenied::because('room_ended', 409);
+        }
+        if (! $member || $member->state !== MemberState::Joined) {
+            throw RoomActionDenied::because('not_a_member', 409);
         }
 
         return $member;
