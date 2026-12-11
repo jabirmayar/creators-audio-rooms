@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.17.1 - 2026-12-11
+
+### Fixed
+
+- Static analysis: a speaker-place check repeated a condition already ruled out above. No change in behaviour.
+
 ## 1.17.0 - 2026-12-11
 
 ### Added

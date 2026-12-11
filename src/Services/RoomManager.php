@@ -691,9 +691,9 @@ class RoomManager
         if ($target->role === $to) {
             return;
         }
-        // A new speaker (a listener moving up, or a co-host stepping down) needs a free speaker place.
-        if ($to === RoomRole::Speaker && $target->role !== RoomRole::Speaker
-            && $room->activeCount(RoomRole::Speaker) >= $room->max_speakers) {
+        // A new speaker (a listener moving up, or a co-host stepping down) needs a free speaker place;
+        // someone already speaking returned above.
+        if ($to === RoomRole::Speaker && $room->activeCount(RoomRole::Speaker) >= $room->max_speakers) {
             throw RoomActionDenied::because('speakers_full', 409);
         }
         if ($to === RoomRole::Listener && $target->role === RoomRole::Host) {
