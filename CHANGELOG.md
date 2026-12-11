@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.17.2 - 2026-12-11
+
+### Fixed
+
+- Code style: an unused import in a test. No change in behaviour.
+
 ## 1.17.1 - 2026-12-11
 
 ### Fixed

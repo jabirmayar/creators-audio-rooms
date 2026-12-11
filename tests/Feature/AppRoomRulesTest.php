@@ -3,7 +3,6 @@
 namespace daacreators\CreatorsAudioRooms\Tests\Feature;
 
 use daacreators\CreatorsAudioRooms\Contracts\LimitsRoomTime;
-use daacreators\CreatorsAudioRooms\Enums\RoomAction;
 use daacreators\CreatorsAudioRooms\Integration\DefaultAuthorizer;
 use daacreators\CreatorsAudioRooms\Models\Room;
 use daacreators\CreatorsAudioRooms\Support\ParticipantIdentity;
