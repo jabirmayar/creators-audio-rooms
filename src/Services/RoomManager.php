@@ -158,7 +158,7 @@ class RoomManager
                 return $room;
             }
 
-            $limit = max(0, (int) config('creators-audio-rooms.lifecycle.max_room_minutes', 0));
+            $limit = $this->access->timeLimitMinutes($room, max(0, (int) config('creators-audio-rooms.lifecycle.max_room_minutes', 0)));
             $room->forceFill([
                 'status' => RoomStatus::Live,
                 'started_at' => now(),
@@ -193,6 +193,9 @@ class RoomManager
     public function extend(ParticipantIdentity $who, Room $room): Room
     {
         $this->access->ensureModerator($who, $room, RoomAction::End);
+        if (! $this->access->canExtend($who, $room)) {
+            throw RoomActionDenied::because('cannot_extend', 409);
+        }
 
         $room = $this->locked($room, function (Room $room) {
             if (! $room->canBeExtended()) {

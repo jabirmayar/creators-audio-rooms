@@ -111,6 +111,23 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Monitoring
+    |--------------------------------------------------------------------------
+    |
+    | Monitors (RoomAction::Monitor) oversee rooms they do not host. By default
+    | the room always shows them ("Monitored by …"). Set visible to false to
+    | list them only for people who could monitor the room themselves. This
+    | applies with the SFU transport only; in the peer-to-peer modes speakers
+    | connect to everyone they see, so monitors stay shown there.
+    |
+    */
+
+    'monitoring' => [
+        'visible' => (bool) env('AUDIO_ROOMS_MONITORS_VISIBLE', true),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Signaling
     |--------------------------------------------------------------------------
     |

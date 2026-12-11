@@ -179,6 +179,10 @@ class RoomStatePresenter
             ->where('state', MemberState::Joined->value)
             ->orderBy('joined_at')
             ->get();
+        // Hidden monitoring: only people who could monitor the room themselves see its monitors.
+        if ($this->access->monitorsHidden() && ! $this->access->canMonitor($viewer, $room)) {
+            $members = $members->reject(fn (Member $member) => $member->role === RoomRole::Monitor && $member->participant_key !== $viewer->key)->values();
+        }
 
         $me = $this->access->member($viewer, $room);
         $isModerator = $me?->state === MemberState::Joined && $me->role->canModerate();
@@ -252,7 +256,8 @@ class RoomStatePresenter
                     && ! ($me->role === RoomRole::CoHost && count($byRole(RoomRole::Host)) > 0)
                     && $this->authorizer->allows($viewer, RoomAction::End, $room),
                 'extend' => $isModerator && $room->canBeExtended()
-                    && $this->authorizer->allows($viewer, RoomAction::End, $room),
+                    && $this->authorizer->allows($viewer, RoomAction::End, $room)
+                    && $this->access->canExtend($viewer, $room),
                 'monitor' => ($me === null || ! $me->role->canSpeak()) && $this->access->canMonitor($viewer, $room),
                 'request_to_speak' => $me?->state === MemberState::Joined
                     && $me->role === RoomRole::Listener

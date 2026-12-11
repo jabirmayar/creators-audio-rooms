@@ -278,10 +278,8 @@ class RoomApiController extends Controller
         ]);
         $who = $this->who($request);
         $roomModel = $this->viewable($who, $room);
+        // Monitors receive too: they hear the room without speaking, as in the peer-to-peer modes.
         [$member] = $this->rooms->memberForToken($who, $roomModel, $request->header(self::TOKEN_HEADER));
-        if ($member->role->value === 'monitor') {
-            throw RoomActionDenied::because('not_allowed');
-        }
 
         $publishers = $roomModel->members()
             ->whereIn('participant_key', array_values(array_unique($data['publishers'])))

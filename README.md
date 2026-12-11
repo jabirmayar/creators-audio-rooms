@@ -354,6 +354,22 @@ class Permissions implements Authorizer
 
 When a room is being created, `$room` is the unsaved draft (title, audience, tenant), so you can decide per audience.
 
+`RoomAction::Extend` is asked, with the room, before a moderator adds the time limit again (on top of the room's own extension count). Answer `false` to stop some rooms from being extended.
+
+**A time limit per room.** Implement `LimitsRoomTime` on the same class to give some rooms a different limit than `lifecycle.max_room_minutes`. It is asked once, when the room starts; return minutes, or 0 for no limit:
+
+```php
+use daacreators\CreatorsAudioRooms\Contracts\LimitsRoomTime;
+
+class Permissions implements Authorizer, LimitsRoomTime
+{
+    public function timeLimitMinutes(Room $room, int $default): int
+    {
+        return str_starts_with($room->created_by_key, 'user:') ? 30 : $default;
+    }
+}
+```
+
 ### Monitoring
 
 Monitors are people your app trusts to oversee rooms they do not host, such as site administrators or safety staff. A monitor:
@@ -362,7 +378,9 @@ Monitors are people your app trusts to oversee rooms they do not host, such as s
 - hears the room but cannot speak or raise a hand;
 - can moderate everyone, including the host (mute, remove, ban, move to listeners, end the room), and every action is recorded in the moderation log under their key;
 - cannot be removed, muted or otherwise acted on by hosts;
-- is **always visible**: the room shows "Monitored by …" to everyone, and the room state lists monitors separately (`monitors`, `counts.monitors`). Monitors are not counted in "in the room".
+- is **visible by default**: the room shows "Monitored by …" to everyone, and the room state lists monitors separately (`monitors`, `counts.monitors`). Monitors are not counted in "in the room".
+
+Set `monitoring.visible` (`AUDIO_ROOMS_MONITORS_VISIBLE`) to `false` to list monitors only for people who could monitor the room themselves. This applies with the SFU transport only: there a monitor's audio comes from Cloudflare and nobody in the room connects to them. In the peer-to-peer modes speakers connect to everyone they see, so monitors stay shown. A hidden monitor who moderates (mutes, removes, ends) acts as usual; tell your users that rooms may be overseen.
 
 Monitoring is never allowed by default. Grant it with a Gate:
 

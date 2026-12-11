@@ -20,6 +20,8 @@ enum RoomAction: string
     case Remove = 'remove';
     case Ban = 'ban';
     case End = 'end';
+    // Add the time limit again before a live room ends (asked for the moderator, with the room).
+    case Extend = 'extend';
     // Join any room as a monitor (never granted by default).
     case Monitor = 'monitor';
 }

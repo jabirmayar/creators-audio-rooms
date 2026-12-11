@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.17.0 - 2026-12-11
+
+### Added
+
+- `RoomAction::Extend`: the app is asked, with the room, before a moderator extends it, and `can.extend` follows the answer. The default authorizer allows it, so nothing changes unless an `audio-rooms.extend` gate or your own authorizer says no.
+- `LimitsRoomTime`, optional on the authorizer: a time limit per room, asked when the room starts, instead of `lifecycle.max_room_minutes` for every room.
+- `monitoring.visible` (`AUDIO_ROOMS_MONITORS_VISIBLE`, default true): set it to false to list monitors only for people who could monitor the room themselves. SFU transport only; in the peer-to-peer modes monitors stay shown.
+
+### Fixed
+
+- SFU: monitors heard nothing. Their page closed its receiving connection and the server refused their subscribe. They now receive every speaker like a listener, as the README describes.
+
 ## 1.16.0 - 2026-12-04
 
 ### Added

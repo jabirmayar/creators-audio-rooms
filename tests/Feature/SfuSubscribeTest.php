@@ -6,6 +6,7 @@ use daacreators\CreatorsAudioRooms\Models\Member;
 use daacreators\CreatorsAudioRooms\Models\Room;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Testing\TestResponse;
@@ -41,6 +42,18 @@ class SfuSubscribeTest extends ApiTestCase
             ->assertJsonPath('subscriptions.0.mid', '0')
             ->assertJsonPath('unavailable', []);
         $this->assertSame('recv-1', $this->memberOf($listener)->sfu_receiver_session_id);
+    }
+
+    public function test_a_monitor_hears_the_room_too(): void
+    {
+        Gate::define('audio-rooms.monitor', fn ($user, $participant) => $participant->displayName === 'Staff admin@org-a.test');
+        [$roomId] = $this->roomWithSpeakers(1);
+        $admin = $this->staff('admin@org-a.test');
+        $joined = $this->api($admin, 'POST', "/rooms/{$roomId}/join", ['as' => 'monitor'])->assertOk();
+        $this->sessions[$this->keyOf($admin)] = $joined->json('session');
+        $this->fakeCloudflare([['tracks' => [['mid' => '0']], 'sessionDescription' => self::OFFER]]);
+
+        $this->subscribe($admin, $roomId)->assertOk()->assertJsonPath('subscriptions.0.mid', '0');
     }
 
     public function test_speakers_cloudflare_cannot_hand_over_are_listed_for_a_retry(): void

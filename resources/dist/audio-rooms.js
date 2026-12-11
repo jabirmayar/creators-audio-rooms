@@ -1269,11 +1269,7 @@
         async reconcileSfu() {
             if (!this.joined || !this.state || !this.state.me) return;
             const me = this.state.me;
-            if (me.role === 'monitor') {
-                if (this.sfuPublisher) this.closeSfuPublisher(true);
-                this.closeSfuReceiver();
-                return;
-            }
+            // Listeners and monitors only receive.
             if (!ROLE_SPEAKS[me.role] && this.sfuPublisher) this.closeSfuPublisher(true);
             // The server stops advertising a microphone Cloudflare reports missing. A state asked for after this
             // publisher went live that no longer lists it means exactly that, so publish again.

@@ -4,6 +4,7 @@ namespace daacreators\CreatorsAudioRooms\Services;
 
 use daacreators\CreatorsAudioRooms\Contracts\AudienceResolver;
 use daacreators\CreatorsAudioRooms\Contracts\Authorizer;
+use daacreators\CreatorsAudioRooms\Contracts\LimitsRoomTime;
 use daacreators\CreatorsAudioRooms\Contracts\ProvidesAudienceOptions;
 use daacreators\CreatorsAudioRooms\Contracts\TenantResolver;
 use daacreators\CreatorsAudioRooms\Enums\MemberState;
@@ -117,6 +118,31 @@ class RoomAccess
         return ! $room->isEnded()
             && $this->canView($who, $room)
             && $this->authorizer->allows($who, RoomAction::Monitor, $room);
+    }
+
+    /**
+     * Monitors are hidden from the room when the app asks for it (monitoring.visible false). Only with
+     * the SFU transport: there a monitor receives audio from Cloudflare, so nobody in the room connects
+     * to them. In the peer-to-peer modes speakers connect to everyone they see, so monitors stay shown.
+     */
+    public function monitorsHidden(): bool
+    {
+        return ! (bool) config('creators-audio-rooms.monitoring.visible', true)
+            && config('creators-audio-rooms.transport_mode') === 'sfu';
+    }
+
+    /** May this participant add the time limit again (the app decides; the package checks moderation and the room). */
+    public function canExtend(ParticipantIdentity $who, Room $room): bool
+    {
+        return $this->authorizer->allows($who, RoomAction::Extend, $room);
+    }
+
+    /** The time limit for this room when it starts: the app's answer (LimitsRoomTime), else the default. */
+    public function timeLimitMinutes(Room $room, int $default): int
+    {
+        return $this->authorizer instanceof LimitsRoomTime
+            ? max(0, $this->authorizer->timeLimitMinutes($room, $default))
+            : $default;
     }
 
     public function ensureCanMonitor(ParticipantIdentity $who, Room $room): void
