@@ -162,6 +162,27 @@ class SfuSubscribeTest extends ApiTestCase
         Log::shouldHaveReceived('log')->with('warning', 'creators-audio-rooms: Cloudflare SFU subscription returned incomplete tracks', \Mockery::any())->once();
     }
 
+    public function test_a_fault_that_repeats_warns_once_a_minute_for_the_room(): void
+    {
+        [$roomId, , $listener] = $this->roomWithSpeakers(2);
+        $busy = ['tracks' => [['mid' => '0'], ['errorCode' => 'temporarily_unavailable_error']], 'sessionDescription' => self::OFFER];
+        $this->fakeCloudflare([$busy, $busy, $busy]);
+        Log::spy();
+        $message = 'creators-audio-rooms: Cloudflare SFU subscription returned incomplete tracks';
+
+        foreach (range(1, 2) as $attempt) {
+            $this->memberOf($listener)->forceFill(['sfu_receiver_session_id' => null])->save();
+            $this->subscribe($listener, $roomId)->assertOk();
+        }
+        Log::shouldHaveReceived('log')->with('warning', $message, \Mockery::any())->once();
+        Log::shouldHaveReceived('log')->with('debug', $message, \Mockery::any())->once();
+
+        $this->travel(61)->seconds();
+        $this->memberOf($listener)->forceFill(['sfu_receiver_session_id' => null])->save();
+        $this->subscribe($listener, $roomId)->assertOk();
+        Log::shouldHaveReceived('log')->with('warning', $message, \Mockery::any())->twice();
+    }
+
     public function test_a_cloudflare_timeout_lists_every_speaker_for_a_retry_instead_of_failing(): void
     {
         [$roomId, $speakers, $listener] = $this->roomWithSpeakers(2);

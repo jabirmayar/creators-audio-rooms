@@ -367,7 +367,18 @@ class RoomApiController extends Controller
             foreach ($trackFailures as $failure) {
                 $routine = $routine && in_array($failure['code'] ?? null, self::ROUTINE_SFU_TRACK_ERRORS, true);
             }
-            Log::log($routine ? 'info' : 'warning', 'creators-audio-rooms: Cloudflare SFU subscription returned incomplete tracks', [
+            $level = $routine ? 'info' : 'warning';
+            if (! $routine) {
+                // Every listener retries about once a second while a fault lasts, so one fault would fill the
+                // log. The first report in a minute for a room and its error codes warns; the rest are debug.
+                $codes = array_values(array_unique(array_map(fn ($failure) => (string) ($failure['code'] ?? ''), $trackFailures)));
+                sort($codes);
+                $seen = 'creators-audio-rooms:sfu-incomplete:'.$roomModel->getKey().':'.hash('xxh128', implode(',', $codes).'|'.(int) $hasSessionDescription);
+                if (! Cache::store(config('creators-audio-rooms.signaling.cache_store') ?: null)->add($seen, 1, 60)) {
+                    $level = 'debug';
+                }
+            }
+            Log::log($level, 'creators-audio-rooms: Cloudflare SFU subscription returned incomplete tracks', [
                 'room_id' => $roomModel->getKey(),
                 'track_count' => count($publications),
                 'subscribed_count' => count($subscriptions),

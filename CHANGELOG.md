@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.17.3 - 2026-12-12
+
+### Changed
+
+- SFU: a Cloudflare fault that keeps coming back while listeners retry (such as `temporarily_unavailable_error`) is logged as a warning once a minute for each room and set of error codes. The repeats are logged at debug level. Before, every retry by every listener wrote a warning.
+
 ## 1.17.2 - 2026-12-11
 
 ### Fixed
